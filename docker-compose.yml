@@ -1,0 +1,37 @@
+# Smart Portfolio Optimizer on a VPS, behind an existing Traefik that provides HTTPS.
+# Settings come from .env (see .env.example). No port is opened on the server itself.
+
+name: portfolio-optimizer
+
+services:
+  app:
+    build: .
+    image: portfolio-optimizer:latest
+    container_name: portfolio-optimizer
+    restart: unless-stopped
+    mem_limit: 1g                 # a busy day here must not starve the other services on the server
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+    networks: [traefik]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8050/', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:?set it in .env}
+      - traefik.http.routers.portfolio.rule=Host(`${DOMAIN:?set it in .env}`)
+      - traefik.http.routers.portfolio.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.portfolio.tls=true
+      - traefik.http.routers.portfolio.tls.certresolver=${TRAEFIK_CERTRESOLVER:-mytlschallenge}
+      - traefik.http.routers.portfolio.service=portfolio
+      - traefik.http.services.portfolio.loadbalancer.server.port=8050
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:?set it in .env}

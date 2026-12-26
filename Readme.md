@@ -52,6 +52,15 @@ Then open http://localhost:8050.
 Tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
 Refresh the SEC figures each quarter: `python tools/build_fundamentals.py`.
 
+## Run it on a server (Docker)
+
+For a server that already runs Docker and Traefik. No port is opened on the server itself; Traefik provides HTTPS.
+
+```bash
+cp .env.example .env      # set DOMAIN and the Traefik names
+docker compose up -d --build
+```
+
 ## Layout
 
 - `core/`: prices, metrics, optimiser, Treynor-Black, simulation and screener
