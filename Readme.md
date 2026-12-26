@@ -2,7 +2,7 @@
 
 An interactive dashboard that builds portfolios from real market prices and shows their risk. It covers 35 large US stocks and four benchmarks. Built with Python and Dash.
 
-**Live demo:** https://smart-portfolio-optimizer-6p2z.onrender.com/ (free hosting: the first visit can take a few minutes to wake up)
+**Live demo:** https://portfolio.htetloveayeayemyat.io/ ([backup copy](https://smart-portfolio-optimizer-6p2z.onrender.com/) on free hosting, which can take a few minutes to wake up)
 
 This is an educational project, not investment advice.
 
