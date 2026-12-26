@@ -1,116 +1,89 @@
-# core/optimizer.py
-"""
-Modern portfolio optimization using Markowitz theory
-"""
-
+"""Markowitz optimisation: long-only, fully invested, annual decimals."""
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
-import warnings
-warnings.filterwarnings('ignore')
+
+from core.metrics import DAYS
+
+
+class OptimisationError(Exception):
+    """The optimiser did not find an answer. Never replaced by a guess."""
+
+
+class InfeasibleTarget(OptimisationError):
+    def __init__(self, target, highest):
+        self.target, self.highest = target, highest
+        super().__init__(f"A {target:.0%} return is not achievable with these stocks: "
+                         f"the highest any mix reached was {highest:.1%} a year.")
+
 
 class PortfolioOptimizer:
-    """Modern Portfolio Optimization with various objectives"""
-    
-    def __init__(self, returns, risk_free_rate=0.03):
-        self.returns = returns
-        self.rf_daily = risk_free_rate / 252
-        self.rf_annual = risk_free_rate
-        self.n_assets = len(returns.columns)
-        self.asset_names = returns.columns.tolist()
-        self.mean_returns = returns.mean()
-        self.cov_matrix = returns.cov()
-    
-    def portfolio_performance(self, weights):
-        """Calculate portfolio return, risk, and Sharpe ratio"""
-        port_return_daily = np.sum(self.mean_returns * weights)
-        port_return_annual = (1 + port_return_daily) ** 252 - 1
-        port_risk_daily = np.sqrt(np.dot(weights.T, np.dot(self.cov_matrix, weights)))
-        port_risk_annual = port_risk_daily * np.sqrt(252)
-        sharpe = (port_return_daily - self.rf_daily) / port_risk_daily if port_risk_daily > 0 else 0
-        return port_return_annual, port_risk_annual, sharpe
-    
-    def optimize_max_sharpe(self):
-        """Find weights that maximize Sharpe ratio"""
-        constraints = [{'type': 'eq', 'fun': lambda x: np.sum(x) - 1}]
-        bounds = tuple((0, 1) for _ in range(self.n_assets))
-        initial_weights = np.array([1/self.n_assets] * self.n_assets)
-        
-        def negative_sharpe(weights):
-            return -self.portfolio_performance(weights)[2]
-        
-        try:
-            result = minimize(negative_sharpe, initial_weights, method='SLSQP', 
-                            bounds=bounds, constraints=constraints)
-            return result.x if result.success else initial_weights
-        except:
-            return initial_weights
-    
-    def optimize_min_volatility(self):
-        """Find weights that minimize volatility"""
-        constraints = [{'type': 'eq', 'fun': lambda x: np.sum(x) - 1}]
-        bounds = tuple((0, 1) for _ in range(self.n_assets))
-        initial_weights = np.array([1/self.n_assets] * self.n_assets)
-        
-        def portfolio_volatility(weights):
-            return self.portfolio_performance(weights)[1]
-        
-        try:
-            result = minimize(portfolio_volatility, initial_weights, method='SLSQP',
-                            bounds=bounds, constraints=constraints)
-            return result.x if result.success else initial_weights
-        except:
-            return initial_weights
-    
-    def optimize_target_return(self, target_return_annual):
-        """Find minimum risk portfolio for target annual return"""
-        target_return_daily = (1 + target_return_annual) ** (1/252) - 1
-        constraints = [
-            {'type': 'eq', 'fun': lambda x: np.sum(x) - 1},
-            {'type': 'eq', 'fun': lambda x: np.sum(self.mean_returns * x) - target_return_daily}
-        ]
-        bounds = tuple((0, 1) for _ in range(self.n_assets))
-        initial_weights = np.array([1/self.n_assets] * self.n_assets)
-        
-        try:
-            result = minimize(lambda x: self.portfolio_performance(x)[1],
-                            initial_weights, method='SLSQP',
-                            bounds=bounds, constraints=constraints)
-            return result.x if result.success else None
-        except:
-            return None
-    
-    def efficient_frontier(self, points=50):
-        """Generate efficient frontier"""
-        min_return = self.mean_returns.min()
-        max_return = self.mean_returns.max()
-        min_return_annual = (1 + min_return) ** 252 - 1
-        max_return_annual = (1 + max_return) ** 252 - 1
-        target_returns = np.linspace(min_return_annual, max_return_annual, points)
-        
-        frontier = []
-        for target in target_returns:
-            weights = self.optimize_target_return(target)
-            if weights is not None:
-                ret, risk, sharpe = self.portfolio_performance(weights)
-                frontier.append({'return': ret * 100, 'risk': risk, 'sharpe': sharpe, 'target': target})
-        
-        return pd.DataFrame(frontier)
-    
-    def get_weights_dataframe(self, weights):
-        """Convert weights to readable DataFrame"""
-        df = pd.DataFrame({
-            'Asset': self.asset_names,
-            'Weight (%)': np.round(weights * 100, 2)
-        }).sort_values('Weight (%)', ascending=False)
-        
-        # Add sector mapping
-        sector_map = {
-            'AAPL': 'Tech', 'MSFT': 'Tech', 'NVDA': 'Tech', 'GOOGL': 'Tech', 'META': 'Tech',
-            'JPM': 'Financial', 'V': 'Financial', 'MA': 'Financial', 'BAC': 'Financial', 'GS': 'Financial',
-            'JNJ': 'Healthcare', 'UNH': 'Healthcare', 'PFE': 'Healthcare', 'MRK': 'Healthcare', 'ABBV': 'Healthcare',
-            'WMT': 'Consumer', 'HD': 'Consumer', 'COST': 'Consumer', 'MCD': 'Consumer', 'PG': 'Consumer',
-            'XOM': 'Energy', 'CVX': 'Energy', 'CAT': 'Industrial', 'BA': 'Industrial', 'GE': 'Industrial'
-        }
-        df['Sector'] = df['Asset'].map(sector_map).fillna('Other')
-        return df
+    def __init__(self, returns, rf=0.03):
+        self.names = list(returns.columns)
+        self.mu = returns.mean().to_numpy() * DAYS
+        self.cov = returns.cov().to_numpy() * DAYS
+        self.rf = rf
+        self.n = len(self.names)
+
+    def performance(self, w):
+        ret = float(w @ self.mu)
+        vol = float(np.sqrt(w @ self.cov @ w))
+        return ret, vol, (ret - self.rf) / vol
+
+    def _solve(self, fun, jac, extra=(), starts=()):
+        constraints = [{"type": "eq", "fun": lambda w: w.sum() - 1, "jac": lambda w: np.ones(self.n)}, *extra]
+        best = None
+        for x0 in [np.full(self.n, 1 / self.n), *starts]:
+            res = minimize(fun, x0, jac=jac, method="SLSQP", bounds=[(0, 1)] * self.n,
+                           constraints=constraints, options={"ftol": 1e-10, "maxiter": 500})
+            if res.success and (best is None or res.fun < best.fun):
+                best = res
+        if best is None:
+            raise OptimisationError("The optimiser did not find an answer for these inputs.")
+        w = np.clip(best.x, 0, 1)
+        w[w < 1e-6] = 0
+        return w / w.sum()
+
+    def equal_weight(self):
+        return np.full(self.n, 1 / self.n)
+
+    def max_sharpe(self):
+        def fun(w):
+            return -self.performance(w)[2]
+
+        def jac(w):
+            ret, vol, _ = self.performance(w)
+            return -(self.mu / vol - (ret - self.rf) * (self.cov @ w) / vol ** 3)
+
+        best_single = np.eye(self.n)[np.argmax((self.mu - self.rf) / np.sqrt(np.diag(self.cov)))]
+        return self._solve(fun, jac, starts=[best_single])
+
+    def min_volatility(self):
+        return self._solve(lambda w: w @ self.cov @ w, lambda w: 2 * self.cov @ w)
+
+    def target_return(self, target):
+        """Least risky mix whose average annual return is at least the target."""
+        highest = self.mu.max()
+        if target > highest + 1e-9:
+            raise InfeasibleTarget(target, highest)
+        best_asset = np.eye(self.n)[np.argmax(self.mu)]
+        need = {"type": "ineq", "fun": lambda w: w @ self.mu - target, "jac": lambda w: self.mu}
+        return self._solve(lambda w: w @ self.cov @ w, lambda w: 2 * self.cov @ w,
+                           extra=[need], starts=[best_asset])
+
+    def efficient_frontier(self, points=30):
+        """From the minimum-volatility portfolio up; what lies below is not efficient."""
+        low = self.performance(self.min_volatility())[0]
+        rows = []
+        for t in np.linspace(low, self.mu.max(), points):
+            ret, vol, s = self.performance(self.target_return(min(t, self.mu.max())))
+            rows.append({"return": ret, "volatility": vol, "sharpe": s})
+        return pd.DataFrame(rows)
+
+
+def whole_shares(weights, prices, capital):
+    """Turn weights into whole shares. The rest stays as cash."""
+    shares = np.floor(weights * capital / prices).astype(int)
+    value = shares * prices
+    table = pd.DataFrame({"weight": weights, "price": prices, "shares": shares, "value": value})
+    return table, float(capital - value.sum())

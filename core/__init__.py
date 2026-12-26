@@ -1,12 +1,1 @@
-# core/__init__.py
-from core.data_fetcher import PortfolioDataFetcher
-from core.optimizer import PortfolioOptimizer
-from core.evaluator import PerformanceEvaluator
-from core.treynor_black import TreynorBlackOptimizer
-
-__all__ = [
-    'PortfolioDataFetcher',
-    'PortfolioOptimizer',
-    'PerformanceEvaluator',
-    'TreynorBlackOptimizer'
-]
+"""Calculations and data for the Smart Portfolio Optimizer."""

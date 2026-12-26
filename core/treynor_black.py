@@ -1,100 +1,67 @@
-# core/treynor_black.py
+"""Treynor-Black: tilt an index holding towards stocks with significant alpha.
+
+For each stock:  R_i - rf = alpha_i + beta_i (R_M - rf) + e_i
+With the residuals independent of each other, the best mix holds
+    stock i : s_i = alpha_i / var(e_i)
+    index   : s_M = E(R_M - rf) / var(R_M) - sum(beta_i s_i)
+each divided by the total. This is the textbook result
+    w0 = (alpha_A / var(e_A)) / (E(R_M - rf) / var(R_M)),  w_A = w0 / (1 + (1 - beta_A) w0)
+written so that it does not break when the alphas nearly cancel out.
 """
-Treynor-Black active portfolio optimization
-"""
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 
-class TreynorBlackOptimizer:
-    """Implements the Treynor-Black model"""
-    
-    def __init__(self, stock_returns, market_returns, risk_free_rate=0.03):
-        self.stock_returns = stock_returns
-        self.market_returns = market_returns
-        self.rf = risk_free_rate / 252
-    
-    def compute_alpha_beta(self, stock):
-        """Compute alpha, beta, residual variance, and p-value"""
-        stock_ret = self.stock_returns[stock].dropna()
-        market_ret = self.market_returns.loc[stock_ret.index].dropna()
-        
-        stock_excess = stock_ret - self.rf
-        market_excess = market_ret - self.rf
-        
-        X = sm.add_constant(market_excess)
-        model = sm.OLS(stock_excess, X).fit()
-        
-        return {
-            'alpha': model.params[0],
-            'beta': model.params[1],
-            'p_value': model.pvalues[0],
-            'resid_var': model.mse_resid,
-            't_stat': model.tvalues[0]
-        }
-    
-    def identify_mispriced_stocks(self, significance=0.10):
-        """Identify stocks with statistically significant alpha"""
-        results = []
-        for stock in self.stock_returns.columns:
-            try:
-                stats = self.compute_alpha_beta(stock)
-                results.append({
-                    'ticker': stock,
-                    'alpha_annual': stats['alpha'] * 252,
-                    'beta': stats['beta'],
-                    'p_value': stats['p_value'],
-                    'resid_var_daily': stats['resid_var']
-                })
-            except:
-                continue
-        
-        df = pd.DataFrame(results)
-        if not df.empty:
-            df['abs_alpha'] = df['alpha_annual'].abs()
-            df = df.sort_values('abs_alpha', ascending=False)
-        return df
-    
-    def compute_active_weights(self, mispriced_df):
-        """Compute optimal active portfolio weights"""
-        if mispriced_df.empty:
-            return None
-        
-        # Raw active weights
-        raw_weights = mispriced_df['alpha_annual'] / 252 / mispriced_df['resid_var_daily']
-        raw_weights = raw_weights / raw_weights.sum()
-        mispriced_df = mispriced_df.copy()
-        mispriced_df['active_weight_raw'] = raw_weights
-        
-        # Active portfolio statistics
-        active_alpha = (mispriced_df['alpha_annual'] / 252 * mispriced_df['active_weight_raw']).sum()
-        active_beta = (mispriced_df['beta'] * mispriced_df['active_weight_raw']).sum()
-        active_resid_var = ((mispriced_df['active_weight_raw']**2) * mispriced_df['resid_var_daily']).sum()
-        
-        # Market statistics
-        market_ret_daily = self.market_returns.mean()
-        market_var_daily = self.market_returns.var()
-        market_excess_daily = market_ret_daily - self.rf
-        
-        # Optimal active weight
-        w_active = (active_alpha / active_resid_var) / (market_excess_daily / market_var_daily)
-        w_active = np.clip(w_active, -2, 2)
-        w_market = 1 - w_active
-        
-        # Final weights
-        market_weights = pd.Series(1/len(self.stock_returns.columns), index=self.stock_returns.columns)
-        active_weights = mispriced_df.set_index('ticker')['active_weight_raw']
-        final_weights = w_market * market_weights + w_active * active_weights.reindex(market_weights.index, fill_value=0)
-        final_weights = final_weights / final_weights.sum()
-        
-        return {
-            'mispriced_stocks': mispriced_df,
-            'active_weights': active_weights,
-            'w_active': w_active,
-            'w_market': w_market,
-            'active_alpha': active_alpha,
-            'active_beta': active_beta,
-            'active_resid_var': active_resid_var,
-            'final_weights': final_weights
-        }
+from core.metrics import DAYS
+
+SIGNIFICANCE = 0.10
+
+
+class TreynorBlackError(Exception):
+    pass
+
+
+@dataclass
+class ActivePortfolio:
+    stats: pd.DataFrame        # one row per stock
+    stock_weights: pd.Series   # weight in the final portfolio (0 = not used)
+    index_weight: float
+    active_weight: float
+    sharpe_index: float        # annual
+    sharpe_combined: float     # annual, from the model
+    returns: pd.Series         # daily, combined portfolio
+
+
+def alpha_table(returns, market, rf, significance=SIGNIFICANCE):
+    rf_d = rf / DAYS
+    x = sm.add_constant((market - rf_d).to_numpy())
+    rows = {}
+    for t in returns.columns:
+        fit = sm.OLS((returns[t] - rf_d).to_numpy(), x).fit()
+        rows[t] = {"alpha": fit.params[0], "beta": fit.params[1], "p_value": fit.pvalues[0],
+                   "resid_var": fit.mse_resid, "significant": bool(fit.pvalues[0] < significance)}
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def build(returns, market, rf, significance=SIGNIFICANCE):
+    stats = alpha_table(returns, market, rf, significance)
+    excess, var_m = market.mean() - rf / DAYS, market.var()
+    if excess <= 0:
+        raise TreynorBlackError("The benchmark did not beat the risk-free rate in this period, "
+                                "so the model has no sensible index holding to tilt.")
+    used = stats[stats["significant"]]
+    s = used["alpha"] / used["resid_var"]
+    s_index = excess / var_m - (used["beta"] * s).sum()
+    total = s.sum() + s_index
+    if total <= 0:
+        raise TreynorBlackError("The short positions outweigh the long ones, so no fully invested portfolio exists.")
+    weights = (s / total).reindex(stats.index).fillna(0.0)
+    index_weight = float(s_index / total)
+    info = (used["alpha"] ** 2 / used["resid_var"]).sum()
+    sr2 = excess ** 2 / var_m
+    return ActivePortfolio(
+        stats=stats, stock_weights=weights, index_weight=index_weight, active_weight=1 - index_weight,
+        sharpe_index=float(np.sqrt(sr2 * DAYS)), sharpe_combined=float(np.sqrt((sr2 + info) * DAYS)),
+        returns=returns @ weights + market * index_weight)

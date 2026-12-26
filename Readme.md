@@ -1,90 +1,59 @@
-# 📊 Smart Portfolio Optimizer
+# Smart Portfolio Optimizer
 
-A comprehensive interactive dashboard for portfolio optimization using Modern Portfolio Theory (Markowitz), active portfolio management (Treynor-Black), value stock screening, Monte Carlo simulation, and portfolio comparison.
+An interactive dashboard that builds portfolios from real market prices and shows their risk. It covers 35 large US stocks and four benchmarks. Built with Python and Dash.
 
-🌐 Live Demo
-Try it yourself:([https://smart-portfolio-optimizer-0cr4.onrender.com/](https://smart-portfolio-optimizer-6p2z.onrender.com/))
+**Live demo:** https://smart-portfolio-optimizer-6p2z.onrender.com/ (free hosting: the first visit can take a few minutes to wake up)
 
-Note: The free tier may take 1-5 minutes to wake up after inactivity.
-📊 Dashboard Preview
-<img width="928" height="434" alt="image" src="https://github.com/user-attachments/assets/43ef8a0b-ca78-476d-abb3-7044d6d54778" />
+This is an educational project, not investment advice.
 
-## 🚀 Features
+## What it does
 
-### 1. **Markowitz Portfolio Optimization (Passive)**
-- Efficient frontier visualization with optimal portfolio
-- Multiple optimization goals:
-  - Maximum Sharpe Ratio (best risk-adjusted returns)
-  - Minimum Volatility (safest portfolio)
-  - Target Return (8%, 10%, 12%)
-  - Equal Weight (diversification benchmark)
-- Comprehensive performance metrics:
-  - Annualized Return & Volatility
-  - Sharpe & Sortino Ratios
-  - Maximum Drawdown & Calmar Ratio
-  - **Value at Risk (VaR 95% & 99%)**
-  - **Conditional Value at Risk (CVaR 95%)**
-  - Skewness & Kurtosis
-- Rolling Sharpe ratio (3-month window)
-- Sector allocation pie chart
-- Cumulative returns vs benchmark
+| Tab | What you get |
+|---|---|
+| **Markowitz** | Efficient frontier; portfolios for maximum Sharpe ratio, minimum volatility, a target return or equal weight; weights by stock and sector; whole-share position sizes for an amount of money; return, drawdown, VaR and CVaR |
+| **Treynor-Black** | Alpha, beta and p-value of each stock against the benchmark, and the active portfolio built from stocks with significant alpha (p < 0.10) |
+| **Value screener** | All stocks ranked on earnings yield, book yield and dividend yield |
+| **Monte Carlo** | 10,000 possible one-year outcomes, with VaR and the chance of a loss |
+| **Compare** | Your goal against maximum Sharpe, minimum volatility, equal weight and the benchmark |
 
-### 2. **Treynor-Black Active Portfolio**
-- Calculates alpha and beta for each selected stock
-- Identifies stocks with statistically significant alpha (p-value < 0.10)
-- Builds active portfolio weighted by alpha/residual variance
-- Combines active bets with passive market portfolio
-- Shows active weights and final combined portfolio
-- Performance metrics for active strategy
+You can download the chosen portfolio as an Excel report.
 
-### 3. **Value Stock Screener**
-- Multi-factor scoring system:
-  - P/E Ratio (value factor)
-  - P/B Ratio (value factor)
-  - Historical returns (momentum)
-  - Volatility (risk factor)
-  - Dividend yield (income factor)
-- Color-coded recommendations:
-  - 🟢 Strong Buy (7+ points)
-  - 🟡 Buy (5-6 points)
-  - 🟠 Hold (3-4 points)
-  - 🔴 Sell (0-2 points)
-- Correlation heatmap for selected value stocks
+## Methods
 
-### 4. **Monte Carlo Simulation**
-- 1,000 simulations over 1-year horizon
-- Distribution of final portfolio values
-- 95% confidence intervals
-- Sample paths visualization
-- Key risk metrics:
-  - Mean and median final values
-  - VaR at 95% and 99% confidence
-  - Probability of loss
-  - Probability of significant gains (20%+)
+- **Returns:** daily, dividends included, 252 trading days a year. *Expected* return is the average daily return × 252. *Realised* return is compound growth.
+- **Optimisation:** long-only and fully invested, solved with SciPy (SLSQP). If a target return cannot be reached, the app says so.
+- **VaR and CVaR:** one-day historical losses, shown as positive numbers.
+- **Treynor-Black:** active weights are proportional to alpha ÷ residual variance, with the beta adjustment. If no alpha is significant, the answer is 100% index.
+- **Value score:** average rank from 0 to 100 on three yields. Earnings (last 12 months) and book value come from SEC filings, saved in `data/fundamentals.csv`.
+- **Benchmarks:** index funds (SPY, QQQ, DIA, IWM), so dividends count for both the stocks and the benchmark.
 
-### 5. **Portfolio Comparison**
-- Compare three strategies side-by-side:
-  - Your selected optimization goal
-  - Equal weight portfolio
-  - Minimum volatility portfolio
-- Cumulative returns comparison
-- Performance metrics table
-- Risk metrics comparison (VaR, CVaR)
+## Limits
 
-### 6. **Additional Features**
-- Custom ticker addition
-- Download portfolio report as CSV
-- Interactive controls with real-time updates
+- Weights are chosen and measured on the same past data, so the results look better than an investor should expect. There is no out-of-sample test.
+- The stock list was picked from today's large companies, which also flatters past returns.
+- Monte Carlo assumes normally distributed daily returns and understates extreme losses.
+- Treynor-Black can suggest short positions or borrowing, and some stocks look significant by chance.
+- Visa and Exxon Mobil have no usable earnings figures in the SEC data feed, so they get no value score.
+- Prices come from Yahoo Finance through the unofficial `yfinance` package. If it is unavailable the app shows an error; it never invents prices.
 
-## 📋 Requirements
+## Run it
 
-- Python 3.12 or higher
-- Internet connection (for Yahoo Finance data)
-
-## 🛠️ Installation
-
-### 1. Clone the repository
+Python 3.12 is needed.
 
 ```bash
 git clone https://github.com/ayeayemyat-miso/smart-portfolio-optimizer
 cd smart-portfolio-optimizer
+pip install -r requirements.txt
+python -m app.dashboard
+```
+
+Then open http://localhost:8050.
+
+Tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
+Refresh the SEC figures each quarter: `python tools/build_fundamentals.py`.
+
+## Layout
+
+- `core/`: prices, metrics, optimiser, Treynor-Black, simulation and screener
+- `app/`: the screens
+- `tests/`: checks against hand calculations, textbook formulas and failure cases
